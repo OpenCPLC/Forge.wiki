@@ -1,5 +1,5 @@
 <!--
-id: BOOT_LOCK
+id: BOOTLOCK
 title: Bootloader and Lock
 version: 0.5.1
 author: Emilian Świtalski
