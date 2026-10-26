@@ -1,0 +1,4 @@
+# What `render.py` makes from the pages, rebuilt on every machine
+.pdf/
+# Cache Python leaves beside a script it imported
+__pycache__/
