@@ -7,10 +7,10 @@ status: draft
 entity: OpenCPLC
 address: https://github.com/OpenCPLC/Forge
 created: 2026-10-11
-updated: 2026-10-26
+updated: 2026-11-08
 logo: opencplc.svg
-subject: How tests check the firmware code itself on the computer, with make test locally and on GitHub on every push
-keywords: tests, test program, harness, make test, .tests, hal/host, virtual time, fake, GitHub Actions, workflow, CI, Forge, OpenCPLC
+subject: How tests check the firmware code itself on the computer, with make test locally and on GitHub on every push, and on the board
+keywords: tests, test program, harness, make test, .tests, hal/host, virtual time, fake, GitHub Actions, workflow, CI, board test, E2E, release, Forge, OpenCPLC
 -->
 
 # Tests
@@ -144,6 +144,38 @@ The tag pins the Forge release, so a new Forge never changes the result on its o
 > [!NOTE]
 > In a private repository runs use the free minutes of your plan, and a Windows minute costs more than a Linux one.
 
+## On the board
+
+The computer sees no clocks, no flash sequences, no RTC or radio, and no inputs or outputs of a board.
+A test on the board checks them: a project in `.tests/` whose firmware runs the cases itself and prints the results to the console like any log.
+
+```c
+void TEST_Cases(void)
+{
+  TEST(rtc_keeps_time_over_reset);
+  TEST(clocks_fit_their_range);
+}
+
+static void test(void) // a thread of its own, the console runs in another
+{
+  TEST_Suite(TEST_Cases);
+  while(1) let();
+}
+```
+
+```sh
+opencplc opencplc/develop/.tests/wb55  # test project of a WB55 board
+make flash                             # builds it and flashes the board
+```
+
+The last console line is the verdict, such as `17 OK` or `8 OK, 2 ERR`.
+The header of the project's `main.c` says what to connect: the console, cables or loops.
+GitHub only builds these projects: a test on the board runs by hand, so `make flash` and the console are all it takes.
+
+An E2E test is a Python script that flashes the firmware through Forge, talks to it over the console, BLE or Modbus, and ends with a line in the same format, such as `3 OK`.
+It uses what Forge already has: `--program`, `--lock`, `make update` and the ST-Link bound to the project.
+It sits beside the projects it flashes, so the E2E of a product belongs in the product's repository.
+
 ## Core
 
 Core tests itself the same way, from `.tests/` at its top:
@@ -153,9 +185,9 @@ opencplc/develop/.tests/
 ├─ test_bld.c    # test program of module bld
 ├─ test_cron.c
 ├─ data/forge.h  # keys and signature made by Forge, from forge.py
-├─ g081/         # project: compile test of STM32G081
+├─ g081/         # project: STM32G081 build and clocks on the board
 ├─ g0c1/
-├─ wb55/
+├─ wb55/         # clocks and RTC on the board
 └─ uno/          # project: PLC layer on the Uno board
 ```
 
@@ -171,3 +203,7 @@ make                                   # builds it
 
 GitHub runs `make` in every project of `.tests/` and `make test` of Core on every push and pull request.
 A new module or a bug fix comes with the test that checks it, and a new chip or board with its project in `.tests/`.
+
+Every Core release has green CI on its tagged commit, and the CI log shows the tests on the computer and the build of each project.
+A release that changes clocks, flash, RTC, radio, the bootloader, the lock or board drivers also passes a test on the board or an E2E of that area before it is tagged.
+The last line of that test goes into the release notes.

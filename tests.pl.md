@@ -7,10 +7,10 @@ status: draft
 entity: OpenCPLC
 address: https://github.com/OpenCPLC/Forge
 created: 2026-10-11
-updated: 2026-10-26
+updated: 2026-11-08
 logo: opencplc.svg
-subject: Jak testy sprawdzają sam kod firmware'u na komputerze, lokalnie przez make test i na GitHubie przy każdym pushu
-keywords: testy, program testowy, harness, make test, .tests, hal/host, czas wirtualny, atrapa, GitHub Actions, workflow, CI, Forge, OpenCPLC
+subject: Jak testy sprawdzają sam kod firmware'u na komputerze, lokalnie przez make test i na GitHubie przy każdym pushu, oraz na płytce
+keywords: testy, program testowy, harness, make test, .tests, hal/host, czas wirtualny, atrapa, GitHub Actions, workflow, CI, test na płytce, E2E, wydanie, Forge, OpenCPLC
 -->
 
 # Testy
@@ -144,6 +144,38 @@ Tag ustala wydanie Forge, więc nowa wersja Forge nie zmieni wyniku bez Twojej w
 > [!NOTE]
 > W prywatnym repozytorium uruchomienia zużywają darmowe minuty z planu, a minuta na Windowsie kosztuje więcej niż na Linuksie.
 
+## Na płytce
+
+Komputer nie widzi zegarów, sekwencji flasha, RTC, radia ani wejść i wyjść płytki.
+Sprawdza je test na płytce: projekt w `.tests/`, którego firmware sam uruchamia przypadki i wypisuje wyniki na konsolę jak każdy log.
+
+```c
+void TEST_Cases(void)
+{
+  TEST(rtc_keeps_time_over_reset);
+  TEST(clocks_fit_their_range);
+}
+
+static void test(void) // osobny wątek, konsola działa w innym
+{
+  TEST_Suite(TEST_Cases);
+  while(1) let();
+}
+```
+
+```sh
+opencplc opencplc/develop/.tests/wb55  # projekt testowy płytki z WB55
+make flash                             # buduje go i wgrywa na płytkę
+```
+
+Ostatnia linia konsoli to wynik, np. `17 OK` albo `8 OK, 2 ERR`.
+Nagłówek `main.c` projektu mówi, co podłączyć: konsolę, kable albo pętle.
+GitHub tylko buduje te projekty: test na płytce uruchamia się ręcznie, więc wystarczą `make flash` i konsola.
+
+Test E2E to skrypt w Pythonie, który wgrywa firmware przez Forge, rozmawia z nim przez konsolę, BLE albo Modbus i kończy się linią w tym samym formacie, np. `3 OK`.
+Korzysta z tego, co Forge już ma: `--program`, `--lock`, `make update` i ST-Linka przypisanego do projektu.
+Leży obok projektów, które wgrywa, więc E2E produktu jest w repozytorium tego produktu.
+
 ## Core
 
 Core testuje się tak samo, z `.tests/` w swoim katalogu głównym:
@@ -153,9 +185,9 @@ opencplc/develop/.tests/
 ├─ test_bld.c    # program testowy modułu bld
 ├─ test_cron.c
 ├─ data/forge.h  # klucze i podpis zrobione przez Forge, z forge.py
-├─ g081/         # projekt: test kompilacji STM32G081
+├─ g081/         # projekt: kompilacja STM32G081 i zegary na płytce
 ├─ g0c1/
-├─ wb55/
+├─ wb55/         # zegary i RTC na płytce
 └─ uno/          # projekt: warstwa PLC na płytce Uno
 ```
 
@@ -171,3 +203,7 @@ make                                   # buduje go
 
 Przy każdym pushu i pull requeście GitHub robi `make` w każdym projekcie z `.tests/` oraz `make test` w Core.
 Nowy moduł albo poprawka błędu przychodzi razem z testem, a nowy układ albo płytka z projektem w `.tests/`.
+
+Każde wydanie Core ma zielone CI na commicie z tagiem, a log CI pokazuje testy na komputerze i budowanie każdego projektu.
+Wydanie, które zmienia zegary, flash, RTC, radio, bootloader, blokadę albo sterowniki płytki, przed tagiem przechodzi też test na płytce albo E2E tego obszaru.
+Ostatnia linia tego testu trafia do opisu wydania.
