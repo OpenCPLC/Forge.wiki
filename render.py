@@ -55,7 +55,7 @@ def main(args:list[str]) -> int:
     DIR.ensure(out, is_file=True)
     with warnings.catch_warnings(record=True) as caught:
       warnings.simplefilter("always")
-      # emoji support would pin `markdown-it-py` back to 3.x, so it stays off without a word
+      # Emoji support would pin `markdown-it-py` back to 3.x, so it stays off without a word
       warnings.filterwarnings("ignore", message="emoji shortcodes")
       lang = "pl" if page.endswith(".pl") else "en"
       md_to_pdf(front(FILE.load(f"{page}.md")), out, style=lang_style(lang, **STYLE),

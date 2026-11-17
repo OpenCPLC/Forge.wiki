@@ -7,7 +7,7 @@ status: draft
 entity: OpenCPLC
 address: https://github.com/OpenCPLC/Forge
 created: 2026-10-11
-updated: 2026-11-08
+updated: 2026-11-17
 logo: opencplc.svg
 subject: How tests check the firmware code itself on the computer, with make test locally and on GitHub on every push, and on the board
 keywords: tests, test program, harness, make test, .tests, hal/host, virtual time, fake, GitHub Actions, workflow, CI, board test, E2E, release, Forge, OpenCPLC
@@ -15,14 +15,14 @@ keywords: tests, test program, harness, make test, .tests, hal/host, virtual tim
 
 # Tests
 
-Tests run on the computer, in an STM32 project too, and check the firmware code itself, not a copy of it.
-`make test` builds every program in `.tests/` and runs it, and one workflow file does the same on GitHub on every push.
+Tests run on your computer, in STM32 projects too, and check firmware code itself, not a copy of it.
+`make test` builds every program in `.tests/` and runs it, and one workflow file does the same on GitHub at every push.
 Forge basics are in the [readme](https://github.com/OpenCPLC/Forge/blob/main/readme.md).
 
 ## Test program
 
-Every `.c` file directly in `.tests/` at the top of a project is one test program, by default `test_<module>.c` after the module it checks.
-`.tests/` never lies deeper, so it is plain that it is not part of the firmware.
+Every `.c` file directly in `.tests/` of a project is one test program, by default `test_<module>.c` after the module it checks.
+`.tests/` never lies deeper, so it is plainly no part of firmware.
 
 ```text
 myapp/
@@ -35,15 +35,15 @@ myapp/
    └─ data/        # fixed inputs and expected values, committed
 ```
 
-A test includes the module it checks by name, `#include "ramp.c"`, since modules share one flat namespace, as in firmware.
-So it runs the firmware code itself, `static` functions included.
-Only what it includes compiles, so registers elsewhere in the project never stand in the way.
-`main()` comes from the harness, so `main.c` never enters a test.
+Tests include the module they check by name, `#include "ramp.c"`, since modules share one flat namespace, as in firmware.
+So they run firmware code itself, `static` functions included.
+Only what they include compiles, so registers elsewhere in the project never get in the way.
+`main()` comes from the harness, so `main.c` never enters tests.
 
 ![One module, two builds](.img/tests-build-EN.svg)
 
-No program bears a module's name: quotes look beside the including file first, and `.tests/ramp.c` would stand in for the module in every test.
-The `test_` prefix is the simple way out, any name no module has works as well.
+No program bears a module's name: quotes look beside the including file first, so `.tests/ramp.c` would stand in for that module in every test.
+Prefix `test_` is the simple way out, and any name no module has works as well.
 
 ```c
 // .tests/test_ramp.c
@@ -71,9 +71,9 @@ void TEST_Cases(void)
 }
 ```
 
-- `TEST_Cases()` lists the cases in run order, `TEST(name)` each.
-- `TEST_Check(cond)` or `TEST_Check(cond, fmt, ...)` is a verdict, while `TEST_Equal`, `TEST_Near` and `TEST_Bytes` show on a miss the expression as written, its value and the expected one.
-- `TEST_Logged(text)`: the firmware logged a line holding `text` since the case began or since the previous `TEST_Logged`.
+- `TEST_Cases()` lists cases in run order, `TEST(name)` each.
+- `TEST_Check(cond)` or `TEST_Check(cond, fmt, ...)` is a verdict, while `TEST_Equal`, `TEST_Near` and `TEST_Bytes` show on a miss the expression as written, its value and expected value.
+- `TEST_Logged(text)`: firmware logged a line holding `text` since the case began or since previous `TEST_Logged`.
 - `TEST_Run(ms)` makes `ms` steps of virtual time, each a tick forward and every task due by then.
 
 ## Running
@@ -83,7 +83,7 @@ make test              # every program in `.tests/`
 make test T=test_ramp  # only `.tests/test_ramp.c`, with its output
 ```
 
-Each program runs in a clean folder of its own and gets a line with its checks passed out of all, and the run ends with a total:
+Each program runs in its own clean folder and gets a line with checks passed out of all, and each run ends with totals:
 
 ```text
 INF test_frame 12/12 OK
@@ -91,8 +91,8 @@ INF test_ramp 2/2 OK
 INF Test programs 2/2, checks 14/14 in 0.2s OK
 ```
 
-A failed program shows below its line its output, as it printed it.
-A miss names its file and line and the expression with its value, ends its case, and the next case runs:
+Failed programs show their output below their line, as printed.
+Misses name their file and line and the expression with its value, end their case, and the next case runs:
 
 ```text
 INF test_frame 12/12 OK
@@ -103,29 +103,29 @@ ERR projects/myapp/.tests/test_ramp.c:16 ramp_stops_at_target: no overshoot
 ERR Test programs 1/2, checks 13/14 in 0.5s
 ```
 
-A run of one program, `T=` or a project with just one, shows its output even when it passes.
-A program that ends early fails, `exit(0)` of a firmware reset too, and one that hangs is cut after a minute.
+Running one program, through `T=` or in a project with just one, shows its output even when it passes.
+Programs that end early fail, `exit(0)` of a firmware reset too, and ones that hang are cut after a minute.
 `make test` goes through all programs and fails when any of them did.
-A new file in `.tests/` needs no reload.
+New files in `.tests/` need no reload.
 
 ## Rules
 
-- Waiting moves the clock: `delay()` and `timeout()` step virtual time, so a test of a timeout takes no time at all.
+- Waiting moves the clock: `delay()` and `timeout()` step virtual time, so testing a timeout takes no time at all.
   `sleep()` holds the core, so time passes and no task runs.
-- A module the tested code calls comes in the same way, or as a fake of the whole module from a folder in `.tests/`, `#include "fake/link.c"`, since a fake bears the name of its module.
-  For a fake of part of a Core module the linker would pull the original from the archive and clash with the rest.
-- Fixed inputs and expected values, such as a recorded frame or a signature made by Forge, lie in `data/` and come by its folder too, `#include "data/forge.h"`.
-  They are written by hand or by a script beside them and committed, while a run never writes there: what a program saves stays in its clean folder under `build/`.
-- A `#define` before `#include` may tune the module it includes, such as `LOG_LEVEL`.
-  A size or type the rest of Core shares, such as `BUFF_MSG_LIMIT`, belongs in `main.h`, or the test and Core quietly disagree.
-- Core comes compiled for the test from `hal/host` and `lib`, and their modules come by name.
-  Headers of the drivers the project selects come by name too, as its board takes them.
-  A module from `plc/`, `brd/`, `drv/` or `hal/stm32*` comes by its path from Core root, such as `#include "hal/stm32/sys/bld.c"`.
-- An STM32 project with tests gets MinGW beside `arm-gcc`.
+- Modules the tested code calls come in the same way, or as fakes of whole modules from a folder in `.tests/`, `#include "fake/link.c"`, since fakes bear the names of their modules.
+  Faking only part of a Core module fails: the linker pulls the original from its archive, and both clash.
+- Fixed inputs and expected values, such as recorded frames or signatures made by Forge, lie in `data/` and come by folder too, `#include "data/forge.h"`.
+  They are written by hand or by a script beside them and committed, while runs never write there: what programs save stays in their clean folders under `build/`.
+- `#define` before `#include` may tune the included module, such as `LOG_LEVEL`.
+  Sizes or types the rest of Core shares, such as `BUFF_MSG_LIMIT`, belong in `main.h`, or test and Core quietly disagree.
+- Core comes compiled for tests from `hal/host` and `lib`, and their modules come by name.
+  Headers of drivers the project selects come by name too, as its board takes them.
+  Modules from `plc/`, `brd/`, `drv/` or `hal/stm32*` come by path from Core root, such as `#include "hal/stm32/sys/bld.c"`.
+- STM32 projects with tests get MinGW beside `arm-gcc`.
 
 ## GitHub
 
-A project repository runs `make test` and `make` on every push with one file:
+Project repositories run `make test` and `make` at every push with one file:
 
 ```yaml
 # .github/workflows/test.yml
@@ -136,18 +136,18 @@ jobs:
     uses: OpenCPLC/Forge/.github/workflows/project.yml@0.5.3
 ```
 
-It does what you do in a fresh workspace, for every project in the repository, on Windows with the tools Forge installs.
-Each project loads as its `main.h` sets it up, so one that names no board or chip stays out of this workflow.
+It does what you do in a fresh workspace, for every project in the repository, on Windows with tools Forge installs.
+Each project loads as its `main.h` sets it up, so projects naming no board or chip stay out of this workflow.
 Core comes from `PRO_FRAMEWORK`, as on your computer.
-The tag pins the Forge release, so a new Forge never changes the result on its own.
+Its tag pins the Forge release, so new Forge versions never change results on their own.
 
 > [!NOTE]
 > In a private repository runs use the free minutes of your plan, and a Windows minute costs more than a Linux one.
 
 ## On the board
 
-The computer sees no clocks, no flash sequences, no RTC or radio, and no inputs or outputs of a board.
-A test on the board checks them: a project in `.tests/` whose firmware runs the cases itself and prints the results to the console like any log.
+Your computer sees no clocks, flash sequences, RTC or radio, and no board inputs or outputs.
+Tests on the board check them: projects in `.tests/` whose firmware runs cases itself and prints results to the console like any log.
 
 ```c
 void TEST_Cases(void)
@@ -168,13 +168,13 @@ opencplc opencplc/develop/.tests/wb55  # test project of a WB55 board
 make flash                             # builds it and flashes the board
 ```
 
-The last console line is the verdict, such as `17 OK` or `8 OK, 2 ERR`.
-The header of the project's `main.c` says what to connect: the console, cables or loops.
-GitHub only builds these projects: a test on the board runs by hand, so `make flash` and the console are all it takes.
+Last console line is the verdict, such as `17 OK` or `8 OK, 2 ERR`.
+Header of the project's `main.c` says what to connect: console, cables or loops.
+GitHub only builds these projects: board tests run by hand, so `make flash` and the console are all it takes.
 
-An E2E test is a Python script that flashes the firmware through Forge, talks to it over the console, BLE or Modbus, and ends with a line in the same format, such as `3 OK`.
-It uses what Forge already has: `--program`, `--lock`, `make update` and the ST-Link bound to the project.
-It sits beside the projects it flashes, so the E2E of a product belongs in the product's repository.
+E2E tests are Python scripts that flash firmware through Forge, talk to it over console, BLE or Modbus, and end with a line in the same format, such as `3 OK`.
+They use what Forge already has: `--program`, `--lock`, `make update` and the ST-Link bound to the project.
+They sit beside the projects they flash, so E2E tests of a product belong in its repository.
 
 ## Core
 
@@ -191,8 +191,8 @@ opencplc/develop/.tests/
 └─ uno/          # project: PLC layer on the Uno board
 ```
 
-A `.c` file directly in `.tests/` is a test program, a folder with `main.h` is a project, and any other folder helps the tests, such as `fake/` and `data/`.
-Core keeps no fakes, since `hal/host` is its model of the chip: the flash there erases, programs and loses power as the chip does, and a test cuts that power with `FLASH_HostCut`.
+`.c` files directly in `.tests/` are test programs, folders with `main.h` are projects, and other folders help tests, such as `fake/` and `data/`.
+Core keeps no fakes, since `hal/host` is its model of the chip: flash there erases, programs and loses power as the chip does, and tests cut that power with `FLASH_HostCut`.
 
 ```sh
 opencplc opencplc/develop              # Core itself
@@ -201,9 +201,9 @@ opencplc opencplc/develop/.tests/g081  # compile test
 make                                   # builds it
 ```
 
-GitHub runs `make` in every project of `.tests/` and `make test` of Core on every push and pull request.
-A new module or a bug fix comes with the test that checks it, and a new chip or board with its project in `.tests/`.
+GitHub runs `make` in every project of `.tests/` and `make test` of Core at every push and pull request.
+New modules and bug fixes come with tests that check them, and new chips or boards with their project in `.tests/`.
 
-Every Core release has green CI on its tagged commit, and the CI log shows the tests on the computer and the build of each project.
-A release that changes clocks, flash, RTC, radio, the bootloader, the lock or board drivers also passes a test on the board or an E2E of that area before it is tagged.
-The last line of that test goes into the release notes.
+Every Core release has green CI on its tagged commit, and the CI log shows computer tests and the build of each project.
+Releases that change clocks, flash, RTC, radio, bootloader, lock or board drivers also pass a board test or an E2E of that area before tagging.
+Its last line goes into the release notes.
