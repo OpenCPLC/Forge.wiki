@@ -1,16 +1,16 @@
 <!--
 id: BOOTLOCK
 title: Bootloader and Lock
-version: 0.5.1
+version: 0.6.0
 author: Emilian Świtalski
 status: draft
 entity: OpenCPLC
 address: https://github.com/OpenCPLC/Forge
 created: 2026-10-06
-updated: 2026-11-17
+updated: 2026-11-18
 logo: opencplc.svg
-subject: How to turn on the bootloader of Core, sign updates with your own keys, release them and lock the board of a product
-keywords: bootloader, lock, plain, key, product key, development key, signature, Ed25519, epoch, OTP, update, release, RDP, write protection, option bytes, factory, security, CRA, Forge, OpenCPLC
+subject: How to turn on the bootloader of Core, sign and encrypt updates with your own keys, release them and lock the board of a product
+keywords: bootloader, lock, plain, key, product key, development key, signature, Ed25519, epoch, OTP, update, release, encryption, cipher key, XChaCha20, fingerprint, RDP, write protection, option bytes, factory, security, CRA, Forge, OpenCPLC
 -->
 
 # Bootloader and Lock
@@ -80,10 +80,10 @@ To switch it off, remove `#include "boot.h"` and run `make run` again: a plain i
 Signed updates need keys, made once per product:
 
 ```sh
-opencplc --keygen acme 3 # product key and two spare ones
+opencplc --sign acme 3 # product key and two spare ones
 ```
 
-`--keygen` makes keys `acme`, `acme-1` and `acme-2` in the key folder of this computer, `%LOCALAPPDATA%/OpenCPLC/keys`, and writes their public parts into `boot.h`:
+`--sign` makes keys `acme`, `acme-1` and `acme-2` in the key folder of this computer, `%LOCALAPPDATA%/OpenCPLC/keys`, and writes their public parts into `boot.h`:
 
 ```c
 #define BOOT_KEYS \
@@ -94,16 +94,16 @@ opencplc --keygen acme 3 # product key and two spare ones
 
 With `BOOT_KEYS` the bootloader is `key`: from now on it starts only images signed with one of these keys.
 Projects without bootloader get `boot.h` and its `#include` in `main.h` along with their first keys.
-Without a number `--keygen` makes one key, and `acme` is an example: name keys after your product.
+Without a number `--sign` makes one key, and `acme` is an example: name keys after your product.
 
 Spare keys are there for the worst case.
 Bootloaders in devices are never replaced, so they trust only keys they got in the factory, and keys added later never reach devices already shipped.
 When your first key leaks, you sign with the second, and devices drop the first, see [Leaked key](#leaked-key).
 
 Public parts may go into git, as they sit in every device anyway.
-Only `.key` files are secret, each with its public part beside it in a `.pub` file.
+Only `.key` files and the `.cipher` files of [Encryption](#encryption) are secret, each `.key` with its public part beside it in a `.pub` file.
 On Linux the key folder is `~/.local/share/OpenCPLC/keys`, and `OPENCPLC_KEYS` points to another one.
-`--keygen` asks for an optional password, and an empty one stores keys without it.
+`--sign` asks for an optional password, and an empty one stores keys without it.
 
 > [!WARNING]
 > A leaked key lets anyone sign software your devices take, and losing all keys ends their updates.
@@ -149,7 +149,7 @@ Without the key on this computer `make dist` refuses with `no private key for ..
 In CI key and password come from variables:
 
 ```sh
-export OPENCPLC_KEYS=/secure/keys  # acme.key and acme.pub
+export OPENCPLC_KEYS=/secure/keys  # acme.key and acme.pub, a .cipher for encryption too
 export OPENCPLC_KEY_PASSWORD=...   # only for a key with a password
 opencplc myapp
 make dist TAG=1.2.0
@@ -170,7 +170,7 @@ Units for customers get the same file, only with `--lock`, see [Factory](#factor
 Your application receives `myapp-1.2.0.bin` over its own link, e.g. BLE, RS or USB, and hands bytes to `BLD_Begin`, `BLD_Write` and `BLD_End` of `hal/stm32/sys/bld.h`, and the signature to `BLD_Signature`.
 `BLD_End` reports the image in the mailbox, then the board resets and its bootloader checks, copies and starts it.
 The application does not check images: the bootloader decides.
-Who may start updates and whether the link is encrypted is up to your application.
+Who may start updates and whether the link is encrypted is up to your application, and the file itself can come encrypted, see [Encryption](#encryption).
 
 Your application updates STM32WB radio stack too: it receives ST's binary over its link and has FUS install it, while the bootloader never touches the stack.
 It should also start without the stack and keep taking updates over USB, since a power cut mid-install leaves CPU2 without a stack.
@@ -188,6 +188,41 @@ A refused update leaves the previous version running, and `boot info` gives its 
 - `epoch`: epoch below its floor
 
 Beside them `boot info` shows `mode`, `epoch` and `revoked` with floors, `loader` with bootloader fingerprint and `rdp` with lock level.
+
+### Encryption
+
+Signatures keep foreign images out, but `.bin` files stay readable: every app, phone and server on their way holds your whole firmware.
+To prevent that, make a cipher key of your product once:
+
+```sh
+opencplc --cipher acme-enc # cipher key and its fingerprint
+```
+
+`--cipher` puts `acme-enc.cipher` into your key folder, with an optional password, and shows its fingerprint, 16 hex digits.
+Run again, it shows the fingerprint and, once you confirm and give the password, the key itself, which your application puts into each unit, e.g. in production.
+Without a console to confirm, as in CI, the key never prints, and `-y` confirms ahead.
+Fingerprints prove which key a unit holds without showing it, as `BLD_CipherId` gives the same digits on devices.
+
+```sh
+make dist TAG=1.2.0 CIPHER=acme-enc
+```
+
+`myapp-1.2.0-acme-enc.bin` comes in place of `myapp-1.2.0.bin`, and the `.hex` for programmers stays plain.
+The plain `.bin` goes even when encryption fails, e.g. at a wrong password, so no release ships it by mistake.
+Image bytes go through XChaCha20 with the first 24 bytes of their signature as nonce, so `CIPHER=` works only under `key`.
+The last 72 bytes, CRC and signature, stay plain, so clients read size, CRC and signature as before.
+`make dist` run again with another `CIPHER=` encrypts the same signed image with that key.
+When the image of another key comes from an earlier build, `make dist` warns, since their plain trailers differ.
+In CI `OPENCPLC_KEY_PASSWORD` opens cipher keys too, so they take the password of your product keys.
+
+Your application hands the key to `BLD_Cipher` after `BLD_Signature`, and `BLD_Write` decrypts pieces of any length as they come.
+The bootloader checks plain images as always, so a wrong key ends in `crc`, and keys leave RAM when transfers end.
+`make update` refuses encrypted files, since only your application holds their key.
+
+> [!WARNING]
+> Anyone with a cipher key reads every image it encrypts, and losing it ends updates of devices that hold it.
+> Keep `.cipher` files like `.key` files, in two offline copies.
+> When one leaks, make a new key for units to come, and release each version once per key.
 
 ### Security fix
 
@@ -218,10 +253,10 @@ Devices that install this release before the attacker's image are protected, so 
 ### Applications of one product
 
 All applications of a product give their bootloaders the same keys in the same order, as every image carries its key number.
-In your next application run the same command: `--keygen` takes existing keys from your key folder and writes the same list:
+In your next application run the same command: `--sign` takes existing keys from your key folder and writes the same list:
 
 ```sh
-opencplc panel --keygen acme 3
+opencplc panel --sign acme 3
 ```
 <!-- /group -->
 
@@ -279,7 +314,7 @@ Settings of this guide lie in two files of the project.
 
 `boot.h` is read by application and bootloader alike:
 
-- `BOOT_KEYS`: public parts of your keys, written by `--keygen`; without them the bootloader is `plain`
+- `BOOT_KEYS`: public parts of your keys, written by `--sign`; without them the bootloader is `plain`
 - `BOOT_BOARD_VARIANT`: board variant, `0` by default
 - `BOOT_HOLD`: power hold output the bootloader sets right after reset and never releases
 
@@ -358,11 +393,11 @@ All flash goes with the lock, so analyzing units from the field relies on logs c
 
 The bootloader is responsible for **what** starts: signature, CRC and epoch, checked at every start.
 The lock is responsible for whether the bootloader can be bypassed: programmer port, start from ROM and bootloader write protection.
-Your application is responsible for **who** sends updates and **how**: access to its link, authentication, e.g. pairing, and encryption.
+Your application is responsible for **who** sends updates and **how**: access to its link, authentication, e.g. pairing, and cipher keys in units.
 
-Encryption stays in the application, as the bootloader never changes, so neither its key nor its algorithm could be replaced there.
-Signatures cover plain content, so the bootloader checks decryption results anyway, and staging slot lies in internal memory under the lock.
-One encryption key per product, read out of one taken-apart unit, still opens all update files, so whether and how to encrypt is up to the manufacturer.
+Encryption stays out of the bootloader, as the bootloader never changes, so neither its key nor its algorithm could be replaced there.
+Applications decrypt update files on their way into staging slot, in internal memory under the lock, and signatures cover plain content, so the bootloader checks decryption results anyway.
+One cipher key per product, read out of one taken-apart unit, opens every file encrypted with it, so a leaked key gives way to a new one for units to come.
 
 <!-- group -->
 ✅ protects, ❌ does not protect, ⚠️ partly.
@@ -381,14 +416,14 @@ One encryption key per product, read out of one taken-apart unit, still opens al
 | Start of the ST bootloader in ROM (`BOOT0` pin) | ❌ | ✅ | ❌ | ✅ |
 | Bootloader overwritten by a bug in the application | ❌ | ✅ | ❌ | ✅ |
 | Lasting takeover through a hole in the running application | ❌ | ❌ | ❌ | ⚠️³ |
-| Learning the software content from an update file⁴ | ❌ | ❌ | ❌ | ❌ |
+| Learning the software content from an update file | ❌ | ❌ | ⚠️⁴ | ✅⁴ |
 | Hardware attacks: power glitching, power analysis | ❌ | ❌ | ❌ | ❌ |
 <!-- /group -->
 
 ¹ Once a release with raised epoch closed the hole.
 ² From releases signed with a spare key on, on devices that install them before the attacker's image, and on units flashed with them in the factory.
 ³ Holes that run foreign code can rewrite option bytes and lift bootloader write protection, and only RDP2 freezes them.
-⁴ Confidentiality is the application's job.
+⁴ With `make dist CIPHER=`, while cipher keys stay in units: a programmer reads them out of unlocked ones.
 
 A project without bootloader but with the lock is protected from programmers, copying and start from ROM, and has no updates.
 
@@ -411,7 +446,7 @@ EU Cyber Resilience Act (CRA), IEC 62443-4-2 for automation components, and for 
 | Cutting off a leaked key | spare keys and revocation in OTP | spare keys offline from the first unit |
 | Closed service interfaces | `--lock`: programmer port and `BOOT0` | locking every unit before shipping |
 | Secure factory configuration | `key` and `--lock`, one command each | `key` + `--lock` for a product |
-| Software confidentiality | not in the bootloader | encryption in the application, if required |
+| Software confidentiality | update files encrypted with `make dist CIPHER=` | the cipher key in each unit, a new one after a leak |
 | Vulnerability handling | outside the bootloader | reports, fixes, informing customers |
 <!-- /group -->
 

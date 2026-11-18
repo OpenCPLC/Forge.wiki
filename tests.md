@@ -1,13 +1,13 @@
 <!--
 id: TESTS
 title: Tests
-version: 0.5.3
+version: 0.6.0
 author: Emilian Świtalski
 status: draft
 entity: OpenCPLC
 address: https://github.com/OpenCPLC/Forge
 created: 2026-10-11
-updated: 2026-11-17
+updated: 2026-11-18
 logo: opencplc.svg
 subject: How tests check the firmware code itself on the computer, with make test locally and on GitHub on every push, and on the board
 keywords: tests, test program, harness, make test, .tests, hal/host, virtual time, fake, GitHub Actions, workflow, CI, board test, E2E, release, Forge, OpenCPLC
@@ -133,7 +133,7 @@ name: Test
 on: [push, pull_request]
 jobs:
   test:
-    uses: OpenCPLC/Forge/.github/workflows/project.yml@0.5.3
+    uses: OpenCPLC/Forge/.github/workflows/project.yml@0.6.0
 ```
 
 It does what you do in a fresh workspace, for every project in the repository, on Windows with tools Forge installs.

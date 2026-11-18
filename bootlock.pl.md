@@ -1,16 +1,16 @@
 <!--
 id: BOOTLOCK
 title: Bootloader i blokada
-version: 0.5.1
+version: 0.6.0
 author: Emilian Świtalski
 status: draft
 entity: OpenCPLC
 address: https://github.com/OpenCPLC/Forge
 created: 2026-10-06
-updated: 2026-10-26
+updated: 2026-11-18
 logo: opencplc.svg
-subject: Jak włączyć bootloader Core, podpisywać aktualizacje własnymi kluczami, wydawać je i zablokować płytkę produktu
-keywords: bootloader, blokada, plain, key, klucz produktu, klucz deweloperski, podpis, Ed25519, epoka, OTP, aktualizacja, wydanie, RDP, ochrona zapisu, option bytes, fabryka, bezpieczeństwo, CRA, Forge, OpenCPLC
+subject: Jak włączyć bootloader Core, podpisywać i szyfrować aktualizacje własnymi kluczami, wydawać je i zablokować płytkę produktu
+keywords: bootloader, blokada, plain, key, klucz produktu, klucz deweloperski, podpis, Ed25519, epoka, OTP, aktualizacja, wydanie, szyfrowanie, klucz szyfrowania, XChaCha20, odcisk, RDP, ochrona zapisu, option bytes, fabryka, bezpieczeństwo, CRA, Forge, OpenCPLC
 -->
 
 # Bootloader i blokada
@@ -81,10 +81,10 @@ Od teraz przed Twoją aplikacją uruchamia się bootloader, w trybie `plain`, do
 Do podpisanych aktualizacji potrzebne są klucze, które tworzy się raz na produkt:
 
 ```sh
-opencplc --keygen acme 3 # klucz produktu i dwa zapasowe
+opencplc --sign acme 3 # klucz produktu i dwa zapasowe
 ```
 
-`--keygen` tworzy klucze `acme`, `acme-1` i `acme-2` w katalogu kluczy tego komputera, `%LOCALAPPDATA%/OpenCPLC/keys`, a ich części publiczne wpisuje do `boot.h`:
+`--sign` tworzy klucze `acme`, `acme-1` i `acme-2` w katalogu kluczy tego komputera, `%LOCALAPPDATA%/OpenCPLC/keys`, a ich części publiczne wpisuje do `boot.h`:
 
 ```c
 #define BOOT_KEYS \
@@ -95,15 +95,15 @@ opencplc --keygen acme 3 # klucz produktu i dwa zapasowe
 
 Gdy w `boot.h` jest `BOOT_KEYS`, bootloader działa w trybie `key` i uruchamia tylko obrazy podpisane jednym z tych kluczy.
 Projekt bez bootloadera dostaje razem z pierwszymi kluczami plik `boot.h` i jego `#include` w `main.h`.
-Bez liczby `--keygen` tworzy jeden klucz, a `acme` to tylko przykład: daj kluczom nazwę swojego produktu.
+Bez liczby `--sign` tworzy jeden klucz, a `acme` to tylko przykład: daj kluczom nazwę swojego produktu.
 
 Klucze zapasowe są na wypadek wycieku.
 Bootloader zostaje w urządzeniu na zawsze i ufa tylko kluczom, które dostał w fabryce, więc klucz dopisany później nie trafi do urządzeń, które są już u klientów.
 Gdy pierwszy klucz wycieknie, podpisujesz drugim, a urządzenia unieważniają pierwszy, patrz [Wyciek klucza](#wyciek-klucza).
 
 Klucze publiczne mogą trafić do gita, bo i tak są zapisane w każdym urządzeniu.
-Tajne są tylko pliki `.key`, a obok każdego leży jego część publiczna w pliku `.pub`; na Linuksie katalog kluczy to `~/.local/share/OpenCPLC/keys`, a zmienna `OPENCPLC_KEYS` wskazuje inny.
-Hasło, o które pyta `--keygen`, jest opcjonalne: sam Enter zapisuje klucze bez hasła.
+Tajne są tylko pliki `.key` i pliki `.cipher` z [szyfrowania](#szyfrowanie), a obok każdego `.key` leży jego część publiczna w pliku `.pub`; na Linuksie katalog kluczy to `~/.local/share/OpenCPLC/keys`, a zmienna `OPENCPLC_KEYS` wskazuje inny.
+Hasło, o które pyta `--sign`, jest opcjonalne: sam Enter zapisuje klucze bez hasła.
 
 > [!WARNING]
 > Wyciek klucza pozwala każdemu podpisać oprogramowanie, które przyjmą Twoje urządzenia, a utrata wszystkich kluczy kończy ich aktualizacje.
@@ -150,7 +150,7 @@ Gdy klucza nie ma na komputerze, `make dist` kończy się błędem `no private k
 W CI klucz i hasło podaje się w zmiennych środowiskowych:
 
 ```sh
-export OPENCPLC_KEYS=/secure/keys  # acme.key i acme.pub
+export OPENCPLC_KEYS=/secure/keys  # acme.key i acme.pub, do szyfrowania też .cipher
 export OPENCPLC_KEY_PASSWORD=...   # tylko dla klucza z hasłem
 opencplc myapp
 make dist TAG=1.2.0
@@ -171,7 +171,7 @@ Sztukę dla klienta wgrywasz tym samym plikiem, tylko z `--lock`, patrz [Fabryka
 Aplikacja odbiera plik `myapp-1.2.0.bin` swoim łączem, np. BLE, RS albo USB, i przekazuje bajty do `BLD_Begin`, `BLD_Write` i `BLD_End` z `hal/stm32/sys/bld.h`, a podpis do `BLD_Signature`.
 `BLD_End` zgłasza obraz w mailboxie, płytka się resetuje, a bootloader sprawdza obraz, kopiuje go i uruchamia.
 Aplikacja nie sprawdza obrazu, decyduje bootloader.
-Kto może rozpocząć aktualizację i czy łącze jest szyfrowane, decyduje aplikacja.
+Kto może rozpocząć aktualizację i czy łącze jest szyfrowane, decyduje aplikacja, a sam plik może przyjść zaszyfrowany, patrz [Szyfrowanie](#szyfrowanie).
 
 Stos radiowy STM32WB też aktualizuje aplikacja: przyjmuje binarkę ST swoim łączem i zleca jej instalację FUS, a bootloader stosu nie dotyka.
 Aplikacja powinna uruchamiać się także bez stosu i dalej przyjmować aktualizacje przez USB, bo zanik zasilania podczas instalacji zostawia CPU2 bez stosu: `WPAN_Start` zwraca wtedy `ERR`, a kopia w slocie tymczasowym pozwala dokończyć instalację.
@@ -188,6 +188,41 @@ Po odrzuconej aktualizacji działa dalej poprzednia wersja, a `boot info` podaje
 - `epoch`: epoka niższa niż próg
 
 Poza tym `boot info` pokazuje `mode`, `epoch` i `revoked` z progami, `loader` z odciskiem bootloadera i `rdp` z poziomem blokady.
+
+### Szyfrowanie
+
+Podpis nie wpuszcza obcego obrazu, ale sam `.bin` da się przeczytać: każda aplikacja, telefon i serwer po drodze ma cały Twój firmware.
+Żeby temu zapobiec, zrób raz klucz szyfrowania produktu:
+
+```sh
+opencplc --cipher acme-enc # klucz szyfrowania i jego odcisk
+```
+
+`--cipher` zapisuje `acme-enc.cipher` w katalogu kluczy, z opcjonalnym hasłem, i pokazuje jego odcisk, 16 cyfr szesnastkowych.
+Drugie uruchomienie pokazuje odcisk, a po potwierdzeniu i haśle sam klucz: Twoja aplikacja wgrywa go do każdej sztuki, np. w fabryce.
+Bez konsoli, na której da się potwierdzić, np. w CI, klucz się nie wypisuje, a `-y` potwierdza z góry.
+Odcisk dowodzi, jaki klucz ma sztuka, bez pokazywania klucza, bo `BLD_CipherId` daje na urządzeniu te same cyfry.
+
+```sh
+make dist TAG=1.2.0 CIPHER=acme-enc
+```
+
+Zamiast `myapp-1.2.0.bin` powstaje `myapp-1.2.0-acme-enc.bin`, a `.hex` do programatora zostaje jawny.
+Jawny `.bin` znika także wtedy, gdy szyfrowanie się nie uda, np. przy złym haśle, więc żadne wydanie nie wyjdzie z nim przez pomyłkę.
+Bajty obrazu szyfruje XChaCha20, a nonce to pierwsze 24 bajty podpisu, więc `CIPHER=` działa tylko z bootloaderem `key`.
+Ostatnie 72 bajty, CRC i podpis, zostają jawne, więc klient czyta rozmiar, CRC i podpis jak dotąd.
+Drugie `make dist` z innym `CIPHER=` szyfruje ten sam podpisany obraz innym kluczem.
+Gdy obraz innego klucza pochodzi z wcześniejszego buildu, `make dist` ostrzega, bo ich jawne trailery się różnią.
+W CI `OPENCPLC_KEY_PASSWORD` otwiera też klucz szyfrowania, więc daj mu hasło kluczy produktu.
+
+Aplikacja przekazuje klucz do `BLD_Cipher` po `BLD_Signature`, a `BLD_Write` rozszyfrowuje fragmenty dowolnej długości w miarę, jak przychodzą.
+Bootloader sprawdza jawny obraz jak zawsze, więc zły klucz kończy się wynikiem `crc`, a klucz znika z RAM z końcem transferu.
+`make update` odrzuca zaszyfrowany plik, bo klucz ma tylko aplikacja urządzenia.
+
+> [!WARNING]
+> Kto ma klucz szyfrowania, odczyta każdy obraz nim zaszyfrowany, a jego utrata kończy aktualizacje urządzeń, które go mają.
+> Trzymaj pliki `.cipher` jak pliki `.key`, w dwóch kopiach offline.
+> Po wycieku zrób nowy klucz dla kolejnych sztuk i wydawaj każdą wersję osobno dla każdego klucza.
 
 ### Łatka bezpieczeństwa
 
@@ -218,10 +253,10 @@ Chronione są urządzenia, które zainstalują to wydanie przed obrazem atakują
 ### Aplikacje jednego produktu
 
 Wszystkie aplikacje jednego produktu muszą mieć w `BOOT_KEYS` te same klucze w tej samej kolejności, bo numer klucza jest zapisany w każdym obrazie.
-W kolejnej aplikacji wywołaj to samo polecenie, a `--keygen` weźmie istniejące klucze z katalogu kluczy i wpisze tę samą listę:
+W kolejnej aplikacji wywołaj to samo polecenie, a `--sign` weźmie istniejące klucze z katalogu kluczy i wpisze tę samą listę:
 
 ```sh
-opencplc panel --keygen acme 3
+opencplc panel --sign acme 3
 ```
 <!-- /group -->
 
@@ -279,7 +314,7 @@ Ustawienia z tego przewodnika leżą w dwóch plikach projektu.
 
 `boot.h` czytają aplikacja i bootloader:
 
-- `BOOT_KEYS`: klucze publiczne, wpisuje je `--keygen`; bez nich bootloader działa w trybie `plain`
+- `BOOT_KEYS`: klucze publiczne, wpisuje je `--sign`; bez nich bootloader działa w trybie `plain`
 - `BOOT_BOARD_VARIANT`: wariant płytki, domyślnie `0`
 - `BOOT_HOLD`: wyjście podtrzymania zasilania, które bootloader ustawia zaraz po resecie i nigdy nie zwalnia
 
@@ -358,11 +393,11 @@ Razem z blokadą znika cały flash, więc przy analizie sztuki zwróconej przez 
 
 Bootloader odpowiada za to, **co** się uruchamia: podpis, CRC i epokę, sprawdzane przy każdym starcie.
 Blokada odpowiada za to, czy da się ominąć bootloader: port programatora, start z ROM i ochronę zapisu bootloadera.
-Aplikacja odpowiada za to, **kto** i **jak** przesyła aktualizację: dostęp do łącza, uwierzytelnienie, np. parowanie, i szyfrowanie.
+Aplikacja odpowiada za to, **kto** i **jak** przesyła aktualizację: dostęp do łącza, uwierzytelnienie, np. parowanie, i klucz szyfrowania w każdej sztuce.
 
-Szyfrowanie zostaje w aplikacji, bo bootloadera się nie zmienia, więc nie dałoby się w nim wymienić ani klucza, ani algorytmu.
-Podpis liczony jest z jawnej treści, więc bootloader i tak sprawdzi wynik rozszyfrowania, a slot tymczasowy leży w wewnętrznej pamięci pod blokadą.
-Jeden klucz szyfrowania na produkt, odczytany z jednej rozebranej sztuki, otwiera jednak wszystkie pliki aktualizacji, więc czy i jak szyfrować, decyduje producent.
+Szyfrowanie zostaje poza bootloaderem, bo bootloadera się nie zmienia, więc nie dałoby się w nim wymienić ani klucza, ani algorytmu.
+Aplikacja rozszyfrowuje plik aktualizacji w drodze do slotu tymczasowego, który leży w wewnętrznej pamięci pod blokadą, a podpis liczony jest z jawnej treści, więc bootloader i tak sprawdzi wynik.
+Jeden klucz szyfrowania na produkt, odczytany z jednej rozebranej sztuki, otwiera każdy plik nim zaszyfrowany, więc po wycieku kolejne sztuki dostają nowy klucz.
 
 <!-- group -->
 ✅ chroni, ❌ nie chroni, ⚠️ częściowo.
@@ -381,14 +416,14 @@ Jeden klucz szyfrowania na produkt, odczytany z jednej rozebranej sztuki, otwier
 | Start z bootloadera ST w ROM (pin `BOOT0`) | ❌ | ✅ | ❌ | ✅ |
 | Nadpisanie bootloadera przez błąd w aplikacji | ❌ | ✅ | ❌ | ✅ |
 | Trwałe przejęcie przez lukę w działającej aplikacji | ❌ | ❌ | ❌ | ⚠️³ |
-| Poznanie treści oprogramowania z pliku aktualizacji⁴ | ❌ | ❌ | ❌ | ❌ |
+| Poznanie treści oprogramowania z pliku aktualizacji | ❌ | ❌ | ⚠️⁴ | ✅⁴ |
 | Ataki sprzętowe: zakłócanie zasilania, pomiar poboru prądu | ❌ | ❌ | ❌ | ❌ |
 <!-- /group -->
 
 ¹ Gdy lukę zamknęło wydanie z podniesioną epoką.
 ² Od wydania podpisanego kluczem zapasowym, na urządzeniach, które zainstalują je przed obrazem atakującego, i na sztukach wgranych nim w fabryce.
 ³ Luka, która wykonuje obcy kod, może przestawić option bytes i zdjąć ochronę zapisu bootloadera, a zamraża je dopiero RDP2.
-⁴ Poufność to zadanie aplikacji.
+⁴ Z `make dist CIPHER=`, dopóki klucz szyfrowania nie wyjdzie poza sztuki: z niezablokowanej odczyta go programator.
 
 Projekt bez bootloadera, ale z blokadą, chroni przed programatorem, skopiowaniem i startem z ROM, tylko nie ma aktualizacji.
 
@@ -411,7 +446,7 @@ Unijny akt o cyberodporności (CRA), norma IEC 62443-4-2 dla komponentów automa
 | Odcięcie klucza, który wyciekł | klucze zapasowe i unieważnienie w OTP | klucze zapasowe offline od pierwszej sztuki |
 | Zamknięte interfejsy serwisowe | `--lock`: port programatora i `BOOT0` | blokada każdej sztuki przed wysyłką |
 | Bezpieczna konfiguracja fabryczna | `key` i `--lock`, każde jedną komendą | `key` + `--lock` dla produktu |
-| Poufność oprogramowania | brak w bootloaderze | szyfrowanie w aplikacji, jeśli wymagane |
+| Poufność oprogramowania | pliki aktualizacji szyfrowane przez `make dist CIPHER=` | klucz szyfrowania w każdej sztuce, nowy po wycieku |
 | Obsługa podatności | poza bootloaderem | zgłoszenia, poprawki, informowanie klientów |
 <!-- /group -->
 

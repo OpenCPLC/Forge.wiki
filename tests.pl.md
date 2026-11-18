@@ -1,13 +1,13 @@
 <!--
 id: TESTS
 title: Testy
-version: 0.5.3
+version: 0.6.0
 author: Emilian Świtalski
 status: draft
 entity: OpenCPLC
 address: https://github.com/OpenCPLC/Forge
 created: 2026-10-11
-updated: 2026-11-08
+updated: 2026-11-18
 logo: opencplc.svg
 subject: Jak testy sprawdzają sam kod firmware'u na komputerze, lokalnie przez make test i na GitHubie przy każdym pushu, oraz na płytce
 keywords: testy, program testowy, harness, make test, .tests, hal/host, czas wirtualny, atrapa, GitHub Actions, workflow, CI, test na płytce, E2E, wydanie, Forge, OpenCPLC
@@ -133,7 +133,7 @@ name: Test
 on: [push, pull_request]
 jobs:
   test:
-    uses: OpenCPLC/Forge/.github/workflows/project.yml@0.5.3
+    uses: OpenCPLC/Forge/.github/workflows/project.yml@0.6.0
 ```
 
 Workflow robi to samo, co Ty w świeżym workspace: dla każdego projektu w repozytorium, na Windowsie i z narzędziami Forge.
