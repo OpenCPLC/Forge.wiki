@@ -1,7 +1,7 @@
 <!--
 id: BOOTLOCK
 title: Bootloader and Lock
-version: 0.6.0
+version: 0.6.1
 author: Emilian Świtalski
 status: draft
 entity: OpenCPLC
@@ -10,7 +10,7 @@ created: 2026-10-06
 updated: 2026-11-18
 logo: opencplc.svg
 subject: How to turn on the bootloader of Core, sign and encrypt updates with your own keys, release them and lock the board of a product
-keywords: bootloader, lock, plain, key, product key, development key, signature, Ed25519, epoch, OTP, update, release, encryption, cipher key, XChaCha20, fingerprint, RDP, write protection, option bytes, factory, security, CRA, Forge, OpenCPLC
+keywords: bootloader, lock, plain, key, sign key, development key, signature, Ed25519, epoch, OTP, update, release, encryption, cipher key, XChaCha20, fingerprint, RDP, write protection, option bytes, factory, security, CRA, Forge, OpenCPLC
 -->
 
 # Bootloader and Lock
@@ -58,8 +58,8 @@ Bootloader settings lie in `boot.h` beside `main.h`, and one line of `main.h` sw
 #include "boot.h"
 ```
 
-New projects get both right away through `opencplc -n myapp -b uno -B`.
-In existing ones add that line and create empty `boot.h` beside `main.h`.
+New projects get both right away through `opencplc -n myapp -b uno --boot`.
+Existing ones get them through `opencplc myapp --boot`, or `opencplc --boot` for the active one.
 
 ```sh
 make run # bootloader and application over ST-Link
@@ -80,7 +80,7 @@ To switch it off, remove `#include "boot.h"` and run `make run` again: a plain i
 Signed updates need keys, made once per product:
 
 ```sh
-opencplc --sign acme 3 # product key and two spare ones
+opencplc --sign acme 3 # sign key and two spare ones
 ```
 
 `--sign` makes keys `acme`, `acme-1` and `acme-2` in the key folder of this computer, `%LOCALAPPDATA%/OpenCPLC/keys`, and writes their public parts into `boot.h`:
@@ -116,7 +116,7 @@ make run     # build and flash
 make update  # the image of this build over the console
 ```
 
-Under `key` you need no product key on your desk.
+Under `key` you need no sign key on your desk.
 On first build Forge makes a development key for this computer, signs your builds with it and puts it into the bootloader in place of your keys, so the board on your desk takes everything you build here.
 Nothing on that board is permanent: its bootloader takes epoch and key floors from the image in the slot, not from OTP, so `make run` always brings the board back.
 
@@ -135,25 +135,32 @@ On the computer `make test` models flash and OTP in RAM, so epoch, keys and powe
 make dist TAG=1.2.0
 ```
 
-`projects/myapp/` gets two files:
+`projects/myapp/` gets three files:
 
 - `myapp-1.2.0.hex`: bootloader with your keys and image, for programmers
 - `myapp-1.2.0.bin`: image alone, for updates
+- `myapp-1.2.0.json`: what the release was made of
 
 Under `key` both are signed with the first key of `BOOT_KEYS`, and `make dist` asks for its password, if it has one.
 The bootloader in this `.hex` keeps epoch and key floors in OTP, where they stay for good.
 A board on your desk refuses this `.bin` with `signature`, as its bootloader has the development key.
-With a single key in `BOOT_KEYS`, `make dist` warns that its leak would end updates.
 
-Without the key on this computer `make dist` refuses with `no private key for ...`, and with a wrong password with `wrong password for key acme`, leaving no file in both cases.
+`make dist` builds in its own tree, `build/projects/myapp/release`, from nothing and dated by its commit: one commit gives one image on every computer, and `make` keeps its own build untouched.
+The record keeps commit, versions of Forge, Core and compiler, image and file hashes and key fingerprints, never keys themselves.
+On uncommitted changes `make dist` warns: its image carries the last commit's date, and no commit rebuilds it.
+`make verify TAG=1.2.0` builds the same way and compares its image with that record, so anyone checks without keys that releases come from their sources.
+
+Without the key on this computer `make dist` stops before its build with `No sign key ...`, and with a wrong password with `wrong password for sign key acme`, leaving no file in both cases.
 In CI key and password come from variables:
 
 ```sh
 export OPENCPLC_KEYS=/secure/keys  # acme.key and acme.pub, a .cipher for encryption too
-export OPENCPLC_KEY_PASSWORD=...   # only for a key with a password
+export OPENCPLC_SIGN_PASSWORD=...  # only for a key with a password
 opencplc myapp
 make dist TAG=1.2.0
 ```
+
+`OPENCPLC_KEYS` moves sign and cipher keys alone, development keys stay on each computer, so their folder may be read-only.
 
 To put a release on a board, flash its `.hex`:
 
@@ -207,13 +214,14 @@ Fingerprints prove which key a unit holds without showing it, as `BLD_CipherId` 
 make dist TAG=1.2.0 CIPHER=acme-enc
 ```
 
-`myapp-1.2.0-acme-enc.bin` comes in place of `myapp-1.2.0.bin`, and the `.hex` for programmers stays plain.
+`myapp-1.2.0.acme-enc.bin` comes in place of `myapp-1.2.0.bin`, and the `.hex` for programmers stays plain.
 The plain `.bin` goes even when encryption fails, e.g. at a wrong password, so no release ships it by mistake.
 Image bytes go through XChaCha20 with the first 24 bytes of their signature as nonce, so `CIPHER=` works only under `key`.
+Without `key`, or without the cipher key on this computer, `make dist` stops before its build.
 The last 72 bytes, CRC and signature, stay plain, so clients read size, CRC and signature as before.
 `make dist` run again with another `CIPHER=` encrypts the same signed image with that key.
 When the image of another key comes from an earlier build, `make dist` warns, since their plain trailers differ.
-In CI `OPENCPLC_KEY_PASSWORD` opens cipher keys too, so they take the password of your product keys.
+In CI `OPENCPLC_CIPHER_PASSWORD` gives cipher keys their own password, apart from that of sign keys.
 
 Your application hands the key to `BLD_Cipher` after `BLD_Signature`, and `BLD_Write` decrypts pieces of any length as they come.
 The bootloader checks plain images as always, so a wrong key ends in `crc`, and keys leave RAM when transfers end.
@@ -253,10 +261,11 @@ Devices that install this release before the attacker's image are protected, so 
 ### Applications of one product
 
 All applications of a product give their bootloaders the same keys in the same order, as every image carries its key number.
-In your next application run the same command: `--sign` takes existing keys from your key folder and writes the same list:
+Load your next application and run the same command: `--sign` takes existing keys from your key folder and writes the same list:
 
 ```sh
-opencplc panel --sign acme 3
+opencplc panel
+opencplc --sign acme 3
 ```
 <!-- /group -->
 
@@ -349,7 +358,7 @@ opencplc --program projects/myapp/myapp-1.2.0.hex --lock -y  # production line, 
 
 Under `key` always flash files of `make dist`: builds of `make run` have the development key, and units with it would take updates only from the developer's computer.
 After the lock `make flash`, F5 and `--program` no longer reach flash, updates still pass over the application link, and `boot info` shows `rdp:1`.
-With several ST-Links, `opencplc myapp -s <serial>` binds the right one to your project, or `--lock` hits a foreign chip and refuses.
+With several ST-Links, `opencplc -s <serial>` binds the right one to the active project, or `--lock` hits a foreign chip and refuses.
 
 <!-- group -->
 On STM32WB radio stack goes before the image, as `make stack` uses SWD and erases the bootloader:
@@ -440,7 +449,7 @@ EU Cyber Resilience Act (CRA), IEC 62443-4-2 for automation components, and for 
 
 | Expectation | Ready | On the manufacturer's side |
 | --- | --- | --- |
-| Authentic software only | signature checked at every start | protecting the product keys |
+| Authentic software only | signature checked at every start | protecting the sign keys |
 | Secure updates | signature, power loss resistance, result report | who may start an update, issuing fixes |
 | Protection against rollback | epoch | raising the epoch with every fix |
 | Cutting off a leaked key | spare keys and revocation in OTP | spare keys offline from the first unit |

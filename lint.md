@@ -1,7 +1,7 @@
 <!--
 id: LINT
 title: Lint
-version: 0.6.0
+version: 0.6.1
 author: Emilian Świtalski
 status: draft
 entity: OpenCPLC
@@ -33,30 +33,18 @@ Lint checks the last build, so `make lint` builds first.
 On Windows the first run installs cppcheck into Forge tools.
 On Linux cppcheck 2.17 or newer and arm-none-eabi-gcc 14 or newer have to be on `PATH`.
 
-Findings print like compiler warnings: place, rule, what is wrong and norms.
+The stack of each thread comes first, then findings, printed like compiler warnings: place, rule, what is wrong and norms.
 
 ```text
+INF Stack of 2 threads
+    DBG_Loop 716B / 1024B (70%)
+    loop 184B / 4096B (5%)
 projects/app/sensor.c:42:3: heap-owner: `sensor_read` frees every block of the thread calling it [CWE-416, CERT MEM30-C]
 ERR Lint checks 19/20 in 35.8s
 ```
 
 The last line counts checks that found nothing, as `make test` counts its programs.
 Any finding left gives exit code `1`, so CI stops.
-
-## After every build
-
-Each chip build prints stack use of every thread below FLASH and RAM.
-Forge rules on threads and files run there too, as warnings that stop nothing.
-
-```text
-FLASH 41.7kB / 512kB (8%)
-RAM 25.1kB / 192kB (13%)
-STACK DBG_Loop 716B / 1024B (70%, max 75%, at least)
-```
-
-Stack use is the deepest call path from the thread function, plus what each thread switch leaves on its stack.
-`max` is what the thread margin allows, see [Stack](#stack).
-`at least` means the path calls through pointers or into libraries, so real depth can be greater.
 
 ## Rules on by default
 
@@ -92,9 +80,11 @@ Single reads per call, ring indexes and reads with interrupts masked need nothin
 | `recursion` | function calling itself, directly or through others | MISRA C 17.2, CWE-674 |
 | `stack-fit` | thread whose deepest path leaves less than 25% of its stack free | CWE-787 |
 
-Stack use is a floor, as calls through pointers and into C library functions hide what they add, so each thread keeps part of its stack free.
+Stack use is the deepest call path from the thread function, plus what each thread switch leaves on its stack.
+It is a floor, as calls through pointers and into C library functions hide what they add, so each thread keeps part of its stack free.
+A thread taking more than its margin allows shows its percent in red against that limit, `(78% > 75%)`, and the list then opens with `ERR`.
 Findings point at `thread()` calls, where projects choose stacks.
-`stack-margin: 20` in project `lint.yaml` sets another margin for every thread, and entries with thread names from `STACK` lines set it per thread:
+`stack-margin: 20` in project `lint.yaml` sets another margin for every thread, and entries with thread names `make lint` lists set it per thread:
 
 ```yaml
 stack-margin: # the other threads keep 25%

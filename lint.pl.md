@@ -1,7 +1,7 @@
 <!--
 id: LINT
 title: Lint
-version: 0.6.0
+version: 0.6.1
 author: Emilian Świtalski
 status: draft
 entity: OpenCPLC
@@ -33,30 +33,18 @@ Lint sprawdza ostatni build, dlatego `make lint` najpierw buduje projekt.
 Na Windowsie pierwsze uruchomienie instaluje cppcheck wśród narzędzi Forge.
 Na Linuksie w `PATH` muszą być dostępne cppcheck 2.17 lub nowszy oraz arm-none-eabi-gcc 14 lub nowszy.
 
-Zgłoszenia mają postać ostrzeżeń kompilatora: miejsce, reguła, opis problemu i normy.
+Najpierw lint wypisuje stos każdego wątku, a potem zgłoszenia w postaci ostrzeżeń kompilatora: miejsce, reguła, opis problemu i normy.
 
 ```text
+INF Stack of 2 threads
+    DBG_Loop 716B / 1024B (70%)
+    loop 184B / 4096B (5%)
 projects/app/sensor.c:42:3: heap-owner: `sensor_read` frees every block of the thread calling it [CWE-416, CERT MEM30-C]
 ERR Lint checks 19/20 in 35.8s
 ```
 
 Ostatni wiersz podaje, ile sprawdzeń zakończyło się bez zgłoszeń, podobnie jak `make test` podsumowuje programy testowe.
 Jeśli pozostaje choć jedno zgłoszenie, kod wyjścia wynosi `1`, co zatrzymuje CI.
-
-## Po każdym buildzie
-
-Build dla układu wypisuje, poniżej zajętości FLASH i RAM, zużycie stosu każdego wątku.
-Uruchamia też reguły Forge dotyczące wątków i plików, przy czym ich zgłoszenia są wyłącznie ostrzeżeniami i nie przerywają budowania.
-
-```text
-FLASH 41.7kB / 512kB (8%)
-RAM 25.1kB / 192kB (13%)
-STACK DBG_Loop 716B / 1024B (70%, max 75%, at least)
-```
-
-Zużycie stosu odpowiada najgłębszej ścieżce wywołań od funkcji wątku, powiększonej o dane, które przełączenie wątku odkłada na jego stosie.
-`max` określa, jaką część stosu wątek może zająć przy swoim zapasie, zob. [Stos](#stos).
-`at least` oznacza, że ścieżka zawiera wywołania przez wskaźnik albo funkcje biblioteczne, więc rzeczywiste zużycie może być większe.
 
 ## Reguły włączone domyślnie
 
@@ -92,9 +80,11 @@ Nie wymagają go również pojedynczy odczyt w każdym wywołaniu, indeks bufora
 | `recursion` | funkcja wywołująca samą siebie, bezpośrednio albo przez inne funkcje | MISRA C 17.2, CWE-674 |
 | `stack-fit` | wątek, którego najgłębsza ścieżka wywołań zostawia mniej niż 25% wolnego stosu | CWE-787 |
 
-Zużycie stosu jest oszacowaniem dolnym, ponieważ nie wiadomo, ile dokładają wywołania przez wskaźnik i funkcje biblioteki C, dlatego każdy wątek zachowuje część stosu w zapasie.
+Zużycie stosu odpowiada najgłębszej ścieżce wywołań od funkcji wątku, powiększonej o dane, które przełączenie wątku odkłada na jego stosie.
+Jest to oszacowanie dolne: wywołania przez wskaźnik i funkcje biblioteki C nie pokazują, ile dokładają, więc każdy wątek zachowuje część stosu w zapasie.
+Wątek, który zajmuje więcej, niż pozwala jego zapas, ma procent na czerwono obok tego limitu, `(78% > 75%)`, a lista zaczyna się wtedy od `ERR`.
 Zgłoszenie wskazuje wywołanie `thread()`, ponieważ to w nim projekt określa stos.
-`stack-margin: 20` w `lint.yaml` projektu ustawia inny zapas dla wszystkich wątków, a wpisy z nazwami wątków, takimi jak w wierszach `STACK`, ustawiają go osobno dla każdego z nich:
+`stack-margin: 20` w `lint.yaml` projektu ustawia inny zapas dla wszystkich wątków, a wpisy z nazwami wątków, które wypisuje `make lint`, ustawiają go osobno dla każdego z nich:
 
 ```yaml
 stack-margin: # pozostałe wątki zachowują 25%
