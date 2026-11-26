@@ -1,7 +1,7 @@
 <!--
 id: TESTS
 title: Testy
-version: 0.6.2
+version: 0.6.3
 author: Emilian Świtalski
 status: draft
 entity: OpenCPLC
@@ -133,7 +133,7 @@ name: Test
 on: [push, pull_request]
 jobs:
   test:
-    uses: OpenCPLC/Forge/.github/workflows/project.yml@0.6.2
+    uses: OpenCPLC/Forge/.github/workflows/project.yml@0.6.3
 ```
 
 Workflow robi to samo, co Ty w świeżym workspace: dla każdego projektu w repozytorium, na Windowsie i z narzędziami Forge.

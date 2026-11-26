@@ -1,7 +1,7 @@
 <!--
 id: TESTS
 title: Tests
-version: 0.6.2
+version: 0.6.3
 author: Emilian Świtalski
 status: draft
 entity: OpenCPLC
@@ -133,7 +133,7 @@ name: Test
 on: [push, pull_request]
 jobs:
   test:
-    uses: OpenCPLC/Forge/.github/workflows/project.yml@0.6.2
+    uses: OpenCPLC/Forge/.github/workflows/project.yml@0.6.3
 ```
 
 It does what you do in a fresh workspace, for every project in the repository, on Windows with tools Forge installs.

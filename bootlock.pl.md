@@ -1,13 +1,13 @@
 <!--
 id: BOOTLOCK
 title: Bootloader i blokada
-version: 0.6.1
+version: 0.6.3
 author: Emilian Świtalski
 status: draft
 entity: OpenCPLC
 address: https://github.com/OpenCPLC/Forge
 created: 2026-10-06
-updated: 2026-11-18
+updated: 2026-11-26
 logo: opencplc.svg
 subject: Jak włączyć bootloader Core, podpisywać i szyfrować aktualizacje własnymi kluczami, wydawać je i zablokować płytkę produktu
 keywords: bootloader, blokada, plain, key, klucz podpisu, klucz deweloperski, podpis, Ed25519, epoka, OTP, aktualizacja, wydanie, szyfrowanie, klucz szyfrowania, XChaCha20, odcisk, RDP, ochrona zapisu, option bytes, fabryka, bezpieczeństwo, CRA, Forge, OpenCPLC
@@ -147,7 +147,10 @@ Bootloader z tego pliku `.hex` zapisuje progi epoki i kluczy na stałe w OTP.
 Płytka na biurku odrzuci ten `.bin` z wynikiem `signature`, bo jej bootloader ma klucz deweloperski.
 
 `make dist` buduje we własnym drzewie, `build/projects/myapp/release`, od zera i z datą commita, więc jeden commit daje ten sam obraz na każdym komputerze, a build z `make` zostaje nietknięty.
-Zapis wydania zawiera commit, wersje Forge, Core i kompilatora, skrót obrazu i każdego pliku oraz odciski kluczy, nigdy sam klucz.
+Zapis wydania zawiera tag, wersję firmware i wariant płytki, a dalej commit, wersje Forge, Core i kompilatora, skrót obrazu i każdego pliku oraz odciski kluczy, nigdy sam klucz.
+Wersja pochodzi z `FW_VERSION "x.y.z"` w main.h, a bez niego z liczb `FW_VERSION_MAJOR`, `FW_VERSION_MINOR` i `FW_VERSION_PATCH`.
+Wariant to `BOOT_BOARD_VARIANT` z boot.h odczytany z nagłówka obrazu, a gdy boot.h go nie ustawia, `0x0000`.
+Bez tagu albo wersji zapis pomija to pole.
 Przy niezatwierdzonych zmianach w repozytorium `make dist` ostrzega: obraz ma datę ostatniego commita i żaden commit go nie odtworzy.
 `make verify TAG=1.2.0` buduje tak samo i porównuje obraz z zapisem, co bez żadnego klucza dowodzi, że wydanie powstało ze swoich źródeł.
 

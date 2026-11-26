@@ -1,13 +1,13 @@
 <!--
 id: BOOTLOCK
 title: Bootloader and Lock
-version: 0.6.1
+version: 0.6.3
 author: Emilian Świtalski
 status: draft
 entity: OpenCPLC
 address: https://github.com/OpenCPLC/Forge
 created: 2026-10-06
-updated: 2026-11-18
+updated: 2026-11-26
 logo: opencplc.svg
 subject: How to turn on the bootloader of Core, sign and encrypt updates with your own keys, release them and lock the board of a product
 keywords: bootloader, lock, plain, key, sign key, development key, signature, Ed25519, epoch, OTP, update, release, encryption, cipher key, XChaCha20, fingerprint, RDP, write protection, option bytes, factory, security, CRA, Forge, OpenCPLC
@@ -146,7 +146,10 @@ The bootloader in this `.hex` keeps epoch and key floors in OTP, where they stay
 A board on your desk refuses this `.bin` with `signature`, as its bootloader has the development key.
 
 `make dist` builds in its own tree, `build/projects/myapp/release`, from nothing and dated by its commit: one commit gives one image on every computer, and `make` keeps its own build untouched.
-The record keeps commit, versions of Forge, Core and compiler, image and file hashes and key fingerprints, never keys themselves.
+The record names tag, firmware version and board variant, then keeps commit, versions of Forge, Core and compiler, image and file hashes and key fingerprints, never keys themselves.
+Version comes from `FW_VERSION "x.y.z"` in main.h, or else from numbers `FW_VERSION_MAJOR`, `FW_VERSION_MINOR` and `FW_VERSION_PATCH`.
+Variant is `BOOT_BOARD_VARIANT` of boot.h read from the image header, `0x0000` when boot.h does not set it.
+Without a tag or a version the record leaves that field out.
 On uncommitted changes `make dist` warns: its image carries the last commit's date, and no commit rebuilds it.
 `make verify TAG=1.2.0` builds the same way and compares its image with that record, so anyone checks without keys that releases come from their sources.
 
